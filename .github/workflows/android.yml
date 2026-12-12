@@ -52,12 +52,7 @@ jobs:
           script: |
             adb install -r VistaMusic-v0.18.1-debug.apk
             adb logcat -c
-            for activity in MainActivity VistaMusicTvActivity; do
-              adb shell am force-stop com.vistamusic.app
-              adb shell am start -W -n "com.vistamusic.app/.$activity"
-              sleep 15
-              adb shell pidof com.vistamusic.app || { adb logcat -d -b crash; exit 1; }
-            done
+            for activity in MainActivity VistaMusicTvActivity; do adb shell am force-stop com.vistamusic.app && adb shell am start -W -n "com.vistamusic.app/.$activity" && sleep 15 && adb shell pidof com.vistamusic.app || { adb logcat -d -b crash > vistamusic-crash-log.txt; cat vistamusic-crash-log.txt; exit 1; }; done
             adb logcat -d -b crash > vistamusic-crash-log.txt
             if grep -Fq 'Process: com.vistamusic.app,' vistamusic-crash-log.txt; then cat vistamusic-crash-log.txt; exit 1; fi
       - name: Upload startup crash log
