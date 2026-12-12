@@ -32,6 +32,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -61,7 +62,12 @@ class PlaybackService : MediaSessionService() {
 
     private lateinit var playback: ExoPlayer
     private var session: MediaSession? = null
-    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
+        CoroutineExceptionHandler { _, error ->
+            android.util.Log.e("VistaMusicMedia", "Playback task failed", error)
+            changing = false
+            if (::playback.isInitialized) playback.pause()
+        })
     private val taste by lazy {
         LocalTaste(getSharedPreferences("vistamusic", MODE_PRIVATE))
     }
@@ -71,6 +77,7 @@ class PlaybackService : MediaSessionService() {
     private var serial = 0
     private var changing = false
     private var currentArtJob: Job? = null
+    private var currentLoadJob: Job? = null
     private lateinit var notificationManager: NotificationManager
     private lateinit var backwardButton: CommandButton
     private lateinit var forwardButton: CommandButton
@@ -90,7 +97,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun storedFavorites(): List<Song> {
-        val raw = favoritePrefs.getString("favorites", "[]").orEmpty()
+        val raw = runCatching { favoritePrefs.getString("favorites", "[]") }.getOrNull().orEmpty()
         val array = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
         return (0 until array.length()).mapNotNull { i ->
             array.optJSONObject(i)?.let { obj ->
@@ -316,8 +323,29 @@ class PlaybackService : MediaSessionService() {
             val connection = URL(url).openConnection()
             connection.connectTimeout = 5000
             connection.readTimeout = 6500
-            val data = connection.getInputStream().use { it.readBytes() }
-            val original = BitmapFactory.decodeByteArray(data, 0, data.size)
+            val limit = 4 * 1024 * 1024
+            if (connection.contentLength > limit) return@runCatching fallbackArt(song)
+            val data = connection.getInputStream().use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > limit) return@runCatching fallbackArt(song)
+                    out.write(buffer, 0, count)
+                }
+                out.toByteArray()
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                return@runCatching fallbackArt(song)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 880) sample *= 2
+            val original = BitmapFactory.decodeByteArray(data, 0, data.size,
+                BitmapFactory.Options().apply { inSampleSize = sample })
                 ?: return@runCatching fallbackArt(song)
             val scaled = Bitmap.createScaledBitmap(original, 440, 440, true)
             val output = ByteArrayOutputStream()
@@ -340,6 +368,7 @@ class PlaybackService : MediaSessionService() {
         serial += 1
         val ticket = serial
         currentArtJob?.cancel()
+        currentLoadJob?.cancel()
         changing = true
 
         val placeholder = MediaItem.Builder()
@@ -355,7 +384,7 @@ class PlaybackService : MediaSessionService() {
         playback.play()
         changing = false
 
-        playbackScope.launch {
+        currentLoadJob = playbackScope.launch {
             val song = when {
                 requested.audio.startsWith("youtube:") ->
                     runCatching { NativeMusic.musicVersion(requested) }.getOrDefault(requested)
@@ -407,7 +436,8 @@ class PlaybackService : MediaSessionService() {
             // Preserve play/pause state selected in the notification while loading.
             val resume = playback.playWhenReady
             changing = true
-            playback.replaceMediaItem(0, ready)
+            if (playback.mediaItemCount == 0) playback.setMediaItem(ready)
+            else playback.replaceMediaItem(0, ready)
             refreshMediaButtons()
             playback.prepare()
             playback.playWhenReady = resume
@@ -416,6 +446,7 @@ class PlaybackService : MediaSessionService() {
             currentArtJob = launch {
                 val art = runCatching { cover.await() }.getOrNull()
                 if (ticket == serial && art != null) {
+                    if (playback.mediaItemCount == 0) return@launch
                     val current = playback.currentMediaItem ?: return@launch
                     playback.replaceMediaItem(
                         0, current.buildUpon()
@@ -487,11 +518,12 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         serial++
         currentArtJob?.cancel()
+        currentLoadJob?.cancel()
+        playbackScope.cancel()
         if (::favoritePrefs.isInitialized)
             favoritePrefs.unregisterOnSharedPreferenceChangeListener(favoritesChangeListener)
         session?.release()
-        playback.release()
-        playbackScope.cancel()
+        if (::playback.isInitialized) playback.release()
         session = null
         super.onDestroy()
     }
