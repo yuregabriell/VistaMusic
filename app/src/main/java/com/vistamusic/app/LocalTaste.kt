@@ -42,8 +42,11 @@ class LocalTaste(private val prefs: SharedPreferences) {
     fun listenedCount(): Int = events().count { it.action == "play" || it.action == "complete" }
 
     fun score(candidate: Song, seed: Song?, favorites: List<Song>,
-              popular: List<Song>, recent: List<Song>): Double {
-        val actions = events()
+              popular: List<Song>, recent: List<Song>): Double =
+        scoreWithEvents(candidate, seed, favorites, popular, recent, events())
+
+    private fun scoreWithEvents(candidate: Song, seed: Song?, favorites: List<Song>,
+              popular: List<Song>, recent: List<Song>, actions: List<Event>): Double {
         val name = candidate.artist.lowercase().trim()
         val favoriteIds = favorites.map { it.id }.toSet()
         val recentIds = recent.take(8).map { it.id }.toSet()
@@ -81,9 +84,10 @@ class LocalTaste(private val prefs: SharedPreferences) {
     fun rankedForYou(candidates: List<Song>, favorites: List<Song>): List<Song> {
         val recent = recentlyListened()
         val seed = recent.firstOrNull() ?: favorites.firstOrNull()
-        return candidates.distinctBy { it.id }.sortedByDescending {
-            score(it, seed, favorites, candidates, recent)
-        }.take(50)
+        val actions = events()
+        return candidates.distinctBy { it.id }
+            .map { it to scoreWithEvents(it, seed, favorites, candidates, recent, actions) }
+            .sortedByDescending { it.second }.take(50).map { it.first }
     }
 
     /**
@@ -120,9 +124,9 @@ class LocalTaste(private val prefs: SharedPreferences) {
         }
         val seed = recent.firstOrNull() ?: favorites.firstOrNull()
         val popular = charts.distinctBy { it.id }
-        return unique.sortedByDescending {
-            score(it, seed, favorites, popular, recent)
-        }.take(40)
+        val actions = events()
+        return unique.map { it to scoreWithEvents(it, seed, favorites, popular, recent, actions) }
+            .sortedByDescending { it.second }.take(40).map { it.first }
     }
 
     suspend fun nextSongs(
@@ -140,9 +144,10 @@ class LocalTaste(private val prefs: SharedPreferences) {
                 .getOrDefault(emptyList()).take(30))
         }
         candidates.addAll(charts)
+        val actions = events()
         candidates.distinctBy { it.title.lowercase().trim() + "|" + it.artist.lowercase().trim() }
             .filter { it.id !in excluded }
-            .sortedByDescending { score(it, seed, favorites, charts, recent) }
-            .take(12)
+            .map { it to scoreWithEvents(it, seed, favorites, charts, recent, actions) }
+            .sortedByDescending { it.second }.take(12).map { it.first }
     }
 }
