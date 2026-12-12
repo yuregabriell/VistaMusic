@@ -57,8 +57,10 @@ class VmPlaylistStore(context: Context) {
             JSONArray(prefs.getString("playlists", "[]"))
         }.getOrDefault(JSONArray())
         return (0 until arr.length()).mapNotNull {
-            arr.optJSONObject(it)?.let(VmPlaylist::fromJson)
-        }
+            arr.optJSONObject(it)?.let { obj ->
+                runCatching { VmPlaylist.fromJson(obj) }.getOrNull()
+            }
+        }.distinctBy { it.id }
     }
 
     fun save(items: List<VmPlaylist>) {
