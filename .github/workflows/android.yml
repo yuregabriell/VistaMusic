@@ -30,8 +30,29 @@ jobs:
           gradle-version: '8.9'
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - name: Rename APK
+      - name: Prepare test APK
         run: cp app/build/outputs/apk/debug/app-debug.apk VistaMusic-v0.18.1-debug.apk
+      - name: Sign distributable APK with permanent key
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          VM_KEYSTORE_BASE64: ${{ secrets.VM_KEYSTORE_BASE64 }}
+          VM_KEYSTORE_PASSWORD: ${{ secrets.VM_KEYSTORE_PASSWORD }}
+          VM_KEY_ALIAS: ${{ secrets.VM_KEY_ALIAS }}
+          VM_KEY_PASSWORD: ${{ secrets.VM_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VM_KEYSTORE_BASE64" || -z "$VM_KEYSTORE_PASSWORD" || -z "$VM_KEY_ALIAS" || -z "$VM_KEY_PASSWORD" ]]; then
+            echo "::error::Configure the permanent VistaMusic signing key in GitHub Actions secrets before publishing. Do not generate a different key for every release."
+            exit 1
+          fi
+          KEYSTORE="$RUNNER_TEMP/vistamusic-release.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$VM_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$VM_KEY_ALIAS" --ks-pass env:VM_KEYSTORE_PASSWORD --key-pass env:VM_KEY_PASSWORD --out VistaMusic-v0.18.1-signed.apk app/build/outputs/apk/debug/app-debug.apk
+          "$SIGNER" verify --verbose VistaMusic-v0.18.1-signed.apk
+          mv VistaMusic-v0.18.1-signed.apk VistaMusic-v0.18.1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: VistaMusic-v0.18.1-debug
@@ -74,6 +95,6 @@ jobs:
           body: |
             VistaMusic Android (versão experimental).
             Hotfix de estabilidade: recomendações calculadas fora da thread da interface, menos leituras repetidas do histórico e tratamento defensivo de playlists e favoritos. Mantém as interfaces mobile e TV e os dados locais.
-            APK assinado com chave debug do GitHub Actions, apenas para testes.
+            Atualizador integrado para mobile e TV, com confirmação do Android e verificação de versão, pacote e assinatura. APK experimental assinado com chave permanente.
           files: VistaMusic-v0.18.1-debug.apk
           overwrite_files: true
