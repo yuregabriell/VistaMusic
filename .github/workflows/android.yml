@@ -2,9 +2,11 @@ name: Build Android APK and publish GitHub Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 concurrency:
-  group: VistaMusic-main-release
+  group: VistaMusic-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: write
@@ -29,23 +31,24 @@ jobs:
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk VistaMusic-v0.18.0-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk VistaMusic-v0.18.1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VistaMusic-v0.18.0-debug
-          path: VistaMusic-v0.18.0-debug.apk
+          name: VistaMusic-v0.18.1-debug
+          path: VistaMusic-v0.18.1-debug.apk
           if-no-files-found: error
       - name: Publish Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.18.0
+          tag_name: v0.18.1
           target_commitish: main
-          name: VistaMusic v0.18.0 - Teste
+          name: VistaMusic v0.18.1 - Teste
           prerelease: true
           generate_release_notes: false
           body: |
             VistaMusic Android (versão experimental).
-            Interface VistaMusic nativa para Android TV 16:9 com entrada Leanback separada, pesquisa por comando, playlists, favoritos e leitor Media3. Mantém a experiência mobile anterior. Mantém Vista ID local opcional nas Definições: ligar/desligar sem eliminar biblioteca, playlists, histórico ou preferências. A sincronização cloud ainda não está disponível. Mantém as melhorias anteriores.
+            Hotfix de estabilidade: recomendações calculadas fora da thread da interface, menos leituras repetidas do histórico e tratamento defensivo de playlists e favoritos. Mantém as interfaces mobile e TV e os dados locais.
             APK assinado com chave debug do GitHub Actions, apenas para testes.
-          files: VistaMusic-v0.18.0-debug.apk
+          files: VistaMusic-v0.18.1-debug.apk
           overwrite_files: true
