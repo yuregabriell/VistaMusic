@@ -57,9 +57,11 @@ private fun VistaMusicTvPage() {
     val store = remember { VmPlaylistStore(context) }
     val api = remember { MusicApi() }
     val scope = rememberCoroutineScope()
+    var updateCheckRequest by remember { mutableIntStateOf(0) }
+    VmUpdatePrompt(updateCheckRequest)
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var playlists by remember { mutableStateOf(store.load()) }
-    var favorites by remember { mutableStateOf(readTvFavorites(prefs.getString("favorites","[]"))) }
+    var favorites by remember { mutableStateOf(readTvFavorites(runCatching { prefs.getString("favorites","[]") }.getOrNull())) }
     var hits by remember { mutableStateOf<List<Song>>(emptyList()) }
     var results by remember { mutableStateOf<List<Song>>(emptyList()) }
     var search by remember { mutableStateOf("") }
@@ -102,7 +104,7 @@ private fun VistaMusicTvPage() {
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "favorites") {
-                favorites = readTvFavorites(prefs.getString("favorites", "[]"))
+                favorites = readTvFavorites(runCatching { prefs.getString("favorites", "[]") }.getOrNull())
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -144,6 +146,7 @@ private fun VistaMusicTvPage() {
                         Text("Navega com o comando • playlists e favoritos guardados localmente",
                             color = Color(0xFFBFB2CA), fontSize = 15.sp)
                     }
+                    TvMusicButton("Atualizações") { updateCheckRequest++ }
                     TvMusicButton("Vista ID", { account = true })
                 }
             }
@@ -180,7 +183,7 @@ private fun VistaMusicTvPage() {
                         color = Color(0xFFBFB2CA))
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                        itemsIndexed(playlists, key = { _, item -> item.id }) { _, playlist ->
+                        itemsIndexed(playlists, key = { index, item -> "${index}_${item.id}" }) { _, playlist ->
                             TvMusicCard(playlist.name, "${playlist.tracks.size} músicas", 260) {
                                 if (playlist.tracks.isNotEmpty()) play(playlist.tracks, 0)
                                 else error = "Esta playlist ainda está vazia."

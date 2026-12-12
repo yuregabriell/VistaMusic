@@ -2,9 +2,11 @@ name: Build Android APK and publish GitHub Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 concurrency:
-  group: VistaMusic-main-release
+  group: VistaMusic-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: write
@@ -28,24 +30,61 @@ jobs:
           gradle-version: '8.9'
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk VistaMusic-v0.18.0-debug.apk
+      - name: Prepare test APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk VistaMusic-v0.18.1-debug.apk
+      - name: Retrieve centrally signed VistaMusic v0.18.1
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 30 --retry-all-errors --retry-delay 30 --max-time 120 --output signed.apk https://github.com/yuregabriell/Vista-Stream-TV/releases/download/vistamusic-signing-v0.18.1-a2d29c5/VistaMusic-v0.18.1-debug.apk
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/apksigner" verify --verbose --print-certs signed.apk | tee cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: a03c34fc4a521ae79a8ad486848fae6242baba4572b2b8a23944e7954ba2d9d3' cert.txt
+          "$TOOLS/aapt" dump badging signed.apk > badging.txt
+          grep -F "package: name='com.vistamusic.app' versionCode='19' versionName='0.18.1'" badging.txt
+          mv signed.apk VistaMusic-v0.18.1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VistaMusic-v0.18.0-debug
-          path: VistaMusic-v0.18.0-debug.apk
+          name: VistaMusic-v0.18.1-debug
+          path: VistaMusic-v0.18.1-debug.apk
           if-no-files-found: error
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Smoke test Android startup
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r VistaMusic-v0.18.1-debug.apk
+            adb logcat -c
+            for activity in MainActivity VistaMusicTvActivity; do adb shell am force-stop com.vistamusic.app && adb shell am start -W -n "com.vistamusic.app/.$activity" && sleep 15 && adb shell pidof com.vistamusic.app || { adb logcat -d -b crash > vistamusic-crash-log.txt; cat vistamusic-crash-log.txt; exit 1; }; done
+            adb logcat -d -b crash > vistamusic-crash-log.txt
+            if grep -Fq 'Process: com.vistamusic.app,' vistamusic-crash-log.txt; then cat vistamusic-crash-log.txt; exit 1; fi
+      - name: Upload startup crash log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VistaMusic-startup-log
+          path: vistamusic-crash-log.txt
+          if-no-files-found: ignore
       - name: Publish Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.18.0
+          tag_name: v0.18.1
           target_commitish: main
-          name: VistaMusic v0.18.0 - Teste
+          name: VistaMusic v0.18.1 - Teste
           prerelease: true
           generate_release_notes: false
           body: |
             VistaMusic Android (versão experimental).
-            Interface VistaMusic nativa para Android TV 16:9 com entrada Leanback separada, pesquisa por comando, playlists, favoritos e leitor Media3. Mantém a experiência mobile anterior. Mantém Vista ID local opcional nas Definições: ligar/desligar sem eliminar biblioteca, playlists, histórico ou preferências. A sincronização cloud ainda não está disponível. Mantém as melhorias anteriores.
-            APK assinado com chave debug do GitHub Actions, apenas para testes.
-          files: VistaMusic-v0.18.0-debug.apk
+            Hotfix de estabilidade: recomendações calculadas fora da thread da interface, menos leituras repetidas do histórico e tratamento defensivo de playlists e favoritos. Mantém as interfaces mobile e TV e os dados locais.
+            Atualizador integrado para mobile e TV, com confirmação do Android e verificação de versão, pacote e assinatura. APK experimental assinado com chave permanente.
+          files: VistaMusic-v0.18.1-debug.apk
           overwrite_files: true
