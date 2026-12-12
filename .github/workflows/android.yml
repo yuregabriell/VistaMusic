@@ -40,8 +40,11 @@ jobs:
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/apksigner" verify --verbose --print-certs signed.apk | tee cert.txt
           grep -Fx 'Signer #1 certificate SHA-256 digest: a03c34fc4a521ae79a8ad486848fae6242baba4572b2b8a23944e7954ba2d9d3' cert.txt
-          "$TOOLS/aapt" dump badging signed.apk > badging.txt
-          grep -F "package: name='com.vistamusic.app' versionCode='19' versionName='0.18.1'" badging.txt
+          ANALYZER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/apkanalyzer' -type f | sort -V | tail -1)
+          test -x "$ANALYZER"
+          test "$("$ANALYZER" manifest application-id signed.apk)" = com.vistamusic.app
+          test "$("$ANALYZER" manifest version-code signed.apk)" = 19
+          test "$("$ANALYZER" manifest version-name signed.apk)" = 0.18.1
           mv signed.apk VistaMusic-v0.18.1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
