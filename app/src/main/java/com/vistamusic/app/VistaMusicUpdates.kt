@@ -114,7 +114,7 @@ private object VmUpdates {
     suspend fun download(context: Context, release: VmRelease, progress: suspend (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val part = File(dir, "download.part")
+            val part = File(dir, "download.part.apk")
             val apk = File(dir, "VistaMusic-${release.tag}.apk")
             part.delete()
             try {
