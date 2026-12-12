@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
@@ -407,11 +409,13 @@ private fun VistaMusicApp(
             historyVersion++
         }
     }
-    val forYou = remember(historyVersion, ytTrendingUs, youtubeRadio,
-        globalHits, favorites.size) {
-        taste.rankedForYou(
-            (youtubeRadio + ytTrendingUs.ifEmpty { globalHits }).distinctBy { it.id },
-            favorites.toList())
+    val favoriteSnapshot = favorites.toList()
+    val forYou by produceState<List<Song>>(emptyList(),
+        historyVersion, ytTrendingUs, youtubeRadio, globalHits, favoriteSnapshot) {
+        val candidates = (youtubeRadio + ytTrendingUs.ifEmpty { globalHits }).distinctBy { it.id }
+        value = withContext(Dispatchers.Default) {
+            taste.rankedForYou(candidates, favoriteSnapshot)
+        }
     }
     val recentIds = remember(historyVersion) {
         taste.recentlyListened().take(12).map { it.id }.toSet()
@@ -419,18 +423,20 @@ private fun VistaMusicApp(
     val heroSong = forYou.firstOrNull {
         it.id != lastHeroId && it.id !in recentIds && it.id != nowPlaying?.id
     } ?: forYou.firstOrNull { it.id != lastHeroId } ?: forYou.firstOrNull()
-    val discoverySuggestions = remember(discoveryPool, youtubeRadio, ytTrendingUs,
-        historyVersion, favorites.size) {
+    val discoverySuggestions by produceState<List<Song>>(emptyList(),
+        discoveryPool, youtubeRadio, ytTrendingUs, historyVersion, favoriteSnapshot) {
         val tasteSources = (discoveryPool + youtubeRadio).distinctBy { it.id }
-        val seeds = taste.recentlyListened()
-        val candidates = if (seeds.isEmpty() && favorites.isEmpty()) {
-            ytTrendingUs
-        } else if (tasteSources.size >= 8) {
-            tasteSources
-        } else {
-            tasteSources + ytTrendingUs
+        value = withContext(Dispatchers.Default) {
+            val seeds = taste.recentlyListened()
+            val candidates = if (seeds.isEmpty() && favoriteSnapshot.isEmpty()) {
+                ytTrendingUs
+            } else if (tasteSources.size >= 8) {
+                tasteSources
+            } else {
+                tasteSources + ytTrendingUs
+            }
+            taste.discoveryRank(candidates, favoriteSnapshot, ytTrendingUs).take(32)
         }
-        taste.discoveryRank(candidates, favorites.toList(), ytTrendingUs).take(32)
     }
     LaunchedEffect(historyVersion, favorites.map { it.id }) {
         val seeds = (taste.recentlyListened() + favorites.toList())
