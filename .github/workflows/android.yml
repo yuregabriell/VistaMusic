@@ -32,27 +32,17 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Prepare test APK
         run: cp app/build/outputs/apk/debug/app-debug.apk VistaMusic-v0.18.1-debug.apk
-      - name: Sign distributable APK with permanent key
+      - name: Retrieve centrally signed VistaMusic v0.18.1
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          VM_KEYSTORE_BASE64: ${{ secrets.VM_KEYSTORE_BASE64 }}
-          VM_KEYSTORE_PASSWORD: ${{ secrets.VM_KEYSTORE_PASSWORD }}
-          VM_KEY_ALIAS: ${{ secrets.VM_KEY_ALIAS }}
-          VM_KEY_PASSWORD: ${{ secrets.VM_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "$VM_KEYSTORE_BASE64" || -z "$VM_KEYSTORE_PASSWORD" || -z "$VM_KEY_ALIAS" || -z "$VM_KEY_PASSWORD" ]]; then
-            echo "::error::Configure the permanent VistaMusic signing key in GitHub Actions secrets before publishing. Do not generate a different key for every release."
-            exit 1
-          fi
-          KEYSTORE="$RUNNER_TEMP/vistamusic-release.jks"
-          trap 'rm -f "$KEYSTORE"' EXIT
-          umask 077
-          printf '%s' "$VM_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
-          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$VM_KEY_ALIAS" --ks-pass env:VM_KEYSTORE_PASSWORD --key-pass env:VM_KEY_PASSWORD --out VistaMusic-v0.18.1-signed.apk app/build/outputs/apk/debug/app-debug.apk
-          "$SIGNER" verify --verbose VistaMusic-v0.18.1-signed.apk
-          mv VistaMusic-v0.18.1-signed.apk VistaMusic-v0.18.1-debug.apk
+          curl --fail --location --retry 30 --retry-all-errors --retry-delay 30 --max-time 120 --output signed.apk https://github.com/yuregabriell/Vista-Stream-TV/releases/download/vistamusic-signing-v0.18.1-a2d29c5/VistaMusic-v0.18.1-debug.apk
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/apksigner" verify --verbose --print-certs signed.apk | tee cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: a03c34fc4a521ae79a8ad486848fae6242baba4572b2b8a23944e7954ba2d9d3' cert.txt
+          "$TOOLS/aapt" dump badging signed.apk > badging.txt
+          grep -F "package: name='com.vistamusic.app' versionCode='19' versionName='0.18.1'" badging.txt
+          mv signed.apk VistaMusic-v0.18.1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: VistaMusic-v0.18.1-debug
