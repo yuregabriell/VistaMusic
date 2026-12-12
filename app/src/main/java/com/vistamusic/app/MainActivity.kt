@@ -426,16 +426,17 @@ private fun VistaMusicApp(
     val discoverySuggestions by produceState<List<Song>>(emptyList(),
         discoveryPool, youtubeRadio, ytTrendingUs, historyVersion, favoriteSnapshot) {
         val tasteSources = (discoveryPool + youtubeRadio).distinctBy { it.id }
+        val charts = ytTrendingUs
         value = withContext(Dispatchers.Default) {
             val seeds = taste.recentlyListened()
             val candidates = if (seeds.isEmpty() && favoriteSnapshot.isEmpty()) {
-                ytTrendingUs
+                charts
             } else if (tasteSources.size >= 8) {
                 tasteSources
             } else {
-                tasteSources + ytTrendingUs
+                tasteSources + charts
             }
-            taste.discoveryRank(candidates, favoriteSnapshot, ytTrendingUs).take(32)
+            taste.discoveryRank(candidates, favoriteSnapshot, charts).take(32)
         }
     }
     LaunchedEffect(historyVersion, favorites.map { it.id }) {
