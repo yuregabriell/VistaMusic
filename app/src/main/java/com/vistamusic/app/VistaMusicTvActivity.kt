@@ -57,6 +57,8 @@ private fun VistaMusicTvPage() {
     val store = remember { VmPlaylistStore(context) }
     val api = remember { MusicApi() }
     val scope = rememberCoroutineScope()
+    var updateCheckRequest by remember { mutableIntStateOf(0) }
+    VmUpdatePrompt(updateCheckRequest)
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var playlists by remember { mutableStateOf(store.load()) }
     var favorites by remember { mutableStateOf(readTvFavorites(runCatching { prefs.getString("favorites","[]") }.getOrNull())) }
@@ -144,6 +146,7 @@ private fun VistaMusicTvPage() {
                         Text("Navega com o comando • playlists e favoritos guardados localmente",
                             color = Color(0xFFBFB2CA), fontSize = 15.sp)
                     }
+                    TvMusicButton("Atualizações") { updateCheckRequest++ }
                     TvMusicButton("Vista ID", { account = true })
                 }
             }
