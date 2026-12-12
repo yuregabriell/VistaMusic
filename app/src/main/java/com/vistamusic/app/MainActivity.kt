@@ -117,6 +117,8 @@ private fun VistaMusicApp(
     var songForNewPlaylist by remember { mutableStateOf<Song?>(null) }
     var playlistAddTarget by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var updateCheckRequest by remember { mutableIntStateOf(0) }
+    VmUpdatePrompt(updateCheckRequest)
     var mediaController by remember { mutableStateOf<MediaController?>(null) }
     DisposableEffect(context) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -1003,7 +1005,8 @@ private fun VistaMusicApp(
                             Spacer(Modifier.height(18.dp))
                             VistaIdLocalCard()
                             Spacer(Modifier.height(18.dp))
-                            Text("VistaMusic 0.14.0", color = VmAccent, fontWeight = FontWeight.Bold)
+                            Text("VistaMusic " + vmInstalledVersion(context), color = VmAccent, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { updateCheckRequest++ }) { Text("Verificar atualizações") }
                             Spacer(Modifier.height(15.dp))
                             Text("Música, letras e biblioteca sem servidor próprio.",
                                 color = VmMuted)
