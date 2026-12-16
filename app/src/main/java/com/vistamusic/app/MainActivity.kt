@@ -119,10 +119,22 @@ private fun VistaMusicApp(
     val scope = rememberCoroutineScope()
     var updateCheckRequest by remember { mutableIntStateOf(0) }
     VmUpdatePrompt(updateCheckRequest)
+    var playbackError by remember { mutableStateOf("") }
+    var loadingAudio by remember { mutableStateOf(false) }
     var mediaController by remember { mutableStateOf<MediaController?>(null) }
     DisposableEffect(context) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onCustomCommand(controller: MediaController, command: SessionCommand, args: Bundle): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
+                    if (command.customAction == PlaybackService.AUDIO_FAILURE) {
+                        loadingAudio = false
+                        playbackError = args.getString("message").orEmpty()
+                    }
+                    return com.google.common.util.concurrent.Futures.immediateFuture(
+                        androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+                }
+            }).buildAsync()
         future.addListener({
             runCatching { future.get() }.onSuccess { mediaController = it }
         }, ContextCompat.getMainExecutor(context))
@@ -180,10 +192,8 @@ private fun VistaMusicApp(
     var queue by remember { mutableStateOf<List<Song>>(emptyList()) }
     var queueIndex by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(false) }
-    var loadingAudio by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
-    var playbackError by remember { mutableStateOf("") }
     var playerOpen by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
     var shuffle by remember { mutableStateOf(false) }
@@ -374,8 +384,7 @@ private fun VistaMusicApp(
                 override fun onPlayerError(
                     error: androidx.media3.common.PlaybackException
                 ) {
-                    playbackError = "O áudio desta faixa não está disponível."
-                    loadingAudio = false
+                    android.util.Log.w("VistaMusicMedia", "Controller error: " + error.errorCodeName)
                 }
             }
             active.addListener(listener)
