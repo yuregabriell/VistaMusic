@@ -223,7 +223,13 @@ private fun VistaMusicTvPage() {
             }
             TvMusicButton(if (playing) "Pausa" else "Reproduzir") {
                 val player = controller
-                if (player != null) { if (player.isPlaying) player.pause() else player.play() }
+                if (player != null) {
+                    if (player.mediaItemCount == 0 || player.playerError != null ||
+                        player.playbackState == Player.STATE_IDLE) {
+                        error = ""
+                        player.sendCustomCommand(SessionCommand(PlaybackService.RETRY, Bundle.EMPTY), Bundle.EMPTY)
+                    } else if (player.isPlaying) player.pause() else player.play()
+                }
             }
             TvMusicButton("Próxima") {
                 controller?.sendCustomCommand(SessionCommand(PlaybackService.NEXT, Bundle.EMPTY), Bundle.EMPTY)
