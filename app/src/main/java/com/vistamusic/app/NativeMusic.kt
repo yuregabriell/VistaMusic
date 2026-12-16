@@ -229,7 +229,7 @@ object NativeMusic {
                 .filter { it.content.startsWith("https://") }
                 .maxByOrNull { it.averageBitrate }
                 ?.content
-        }.getOrNull()
+        }.onFailure { android.util.Log.w("VistaMusicMedia", "Primary resolver failed: " + it.javaClass.simpleName) }.getOrNull()
         direct ?: LibreTubeAudio.resolve(id)
     }
 }
