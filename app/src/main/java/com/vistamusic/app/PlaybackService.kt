@@ -80,7 +80,7 @@ class PlaybackService : MediaSessionService() {
     private var index = 0
     private var serial = 0
     private var changing = false
-    private var retryUsed = false
+    private var providerIndex = 0
     private var currentArtJob: Job? = null
     private var currentLoadJob: Job? = null
     private lateinit var notificationManager: NotificationManager
@@ -189,8 +189,9 @@ class PlaybackService : MediaSessionService() {
                     android.util.Log.w("VistaMusicMedia", "Player error: " + error.errorCodeName)
                     if (changing) return
                     val ticket = serial
-                    if (!retryUsed && queue.getOrNull(index) != null) {
-                        retryUsed = true
+                    val requested = queue.getOrNull(index)
+                    if (requested != null && providerIndex + 1 < providers(requested).size) {
+                        providerIndex++
                         playbackScope.launch {
                             delay(300)
                             if (ticket == serial) loadCurrent(retry = true)
@@ -383,9 +384,14 @@ class PlaybackService : MediaSessionService() {
             Bundle().apply { putString("message", message) })
     }
 
+    private fun jamendoClientId(): String =
+        runCatching { favoritePrefs.getString("jamendo", "").orEmpty() }.getOrDefault("")
+
+    private fun providers(song: Song) = AudioSources.order(song, jamendoClientId().isNotBlank())
+
     private fun loadCurrent(retry: Boolean = false) {
         val requested = queue.getOrNull(index) ?: return
-        if (!retry) retryUsed = false
+        if (!retry) providerIndex = 0
         serial += 1
         val ticket = serial
         currentArtJob?.cancel()
@@ -400,34 +406,29 @@ class PlaybackService : MediaSessionService() {
 
         currentLoadJob = playbackScope.launch {
             try {
-                val song = when {
-                    requested.audio.startsWith("youtube:") && !retry ->
-                        runCatching { NativeMusic.musicVersion(requested) }.getOrDefault(requested)
-                    requested.audio.startsWith("discover:") -> {
-                        val candidate = NativeMusic.search(requested.audio.removePrefix("discover:")).firstOrNull()
-                            ?: error("No matching track")
-                        candidate.copy(title = requested.title.ifBlank { candidate.title },
-                            artist = requested.artist.ifBlank { candidate.artist })
+                val song = requested
+                val stages = providers(song)
+                var resolved: ResolvedAudio? = null
+                while (providerIndex < stages.size) {
+                    if (ticket != serial) return@launch
+                    val provider = stages[providerIndex]
+                    try {
+                        resolved = AudioSources.resolve(song, provider, jamendoClientId())
+                        break
+                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                        android.util.Log.w("VistaMusicMedia", "Provider timeout: " + provider)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("VistaMusicMedia", "Provider failed: " + provider + " / " + e.javaClass.simpleName)
                     }
-                    else -> requested
+                    if (ticket != serial) return@launch
+                    providerIndex++
                 }
                 if (ticket != serial) return@launch
-                val source = when {
-                    song.audio.startsWith("youtube:") -> {
-                        try {
-                            NativeMusic.resolve(song.audio.removePrefix("youtube:"))
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (requested.audio.startsWith("youtube:") && requested.audio != song.audio)
-                                NativeMusic.resolve(requested.audio.removePrefix("youtube:"))
-                            else throw e
-                        }
-                    }
-                    else -> song.audio
-                }
-                if (ticket != serial) return@launch
-                require(source.startsWith("https://")) { "No valid HTTPS audio source" }
+                val selected = resolved ?: error("No available audio provider")
+                val source = selected.url
+                android.util.Log.i("VistaMusicMedia", "Selected audio provider: " + selected.provider)
                 val ready = MediaItem.Builder().setMediaId(song.id).setUri(source)
                     .setMediaMetadata(metadata(song, fallbackArt(song))).build()
                 val resume = playback.playWhenReady
