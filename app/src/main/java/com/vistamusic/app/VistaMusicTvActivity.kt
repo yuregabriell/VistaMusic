@@ -73,7 +73,14 @@ private fun VistaMusicTvPage() {
 
     DisposableEffect(context) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onCustomCommand(controller: MediaController, command: SessionCommand, args: Bundle): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
+                    if (command.customAction == PlaybackService.AUDIO_FAILURE) error = args.getString("message").orEmpty()
+                    return com.google.common.util.concurrent.Futures.immediateFuture(
+                        androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+                }
+            }).buildAsync()
         future.addListener({
             runCatching { future.get() }.onSuccess { connected ->
                 controller = connected
