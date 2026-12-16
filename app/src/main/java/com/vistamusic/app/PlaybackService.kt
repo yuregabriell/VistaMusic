@@ -61,6 +61,7 @@ class PlaybackService : MediaSessionService() {
         const val QUEUE_INDEX = "queue_index"
         const val SONG_JSON = "vistamusic_song_json"
         const val AUDIO_FAILURE = "com.vistamusic.app.AUDIO_FAILURE"
+        const val RETRY = "com.vistamusic.app.RETRY"
     }
 
     private lateinit var playback: ExoPlayer
@@ -230,6 +231,7 @@ class PlaybackService : MediaSessionService() {
                             .add(SessionCommand(NEXT, Bundle.EMPTY))
                             .add(SessionCommand(PREVIOUS, Bundle.EMPTY))
                             .add(SessionCommand(TOGGLE_FAVORITE, Bundle.EMPTY))
+                            .add(SessionCommand(RETRY, Bundle.EMPTY))
                             .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession)
                         .setAvailableSessionCommands(commands)
@@ -287,6 +289,7 @@ class PlaybackService : MediaSessionService() {
                         NEXT -> playNext(fromCompletion = false)
                         PREVIOUS -> playPrevious()
                         TOGGLE_FAVORITE -> toggleFavorite()
+                        RETRY -> loadCurrent()
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
