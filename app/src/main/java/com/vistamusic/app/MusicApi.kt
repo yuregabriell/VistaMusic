@@ -105,28 +105,36 @@ class MusicApi {
                     .getOrDefault(emptyList())
             }
             val jamendo = async(Dispatchers.IO) {
-                if (jamendoClientId.isBlank()) emptyList() else runCatching {
-                    val url = "https://api.jamendo.com/v3.0/tracks/?client_id=" +
-                        enc(jamendoClientId) + "&format=json&limit=20&search=" + enc(query)
-                    val arr = request(url).optJSONArray("results") ?: JSONArray()
-                    (0 until arr.length()).mapNotNull { i ->
-                        val j = arr.optJSONObject(i) ?: return@mapNotNull null
-                        val audio = j.optString("audio")
-                        if (!audio.startsWith("https")) return@mapNotNull null
-                        Song("jamendo:" + j.optString("id"), j.optString("name"),
-                            j.optString("artist_name"), j.optString("image"), audio, "Jamendo")
-                    }
-                }.getOrDefault(emptyList())
+                runCatching { searchJamendo(query, jamendoClientId) }.getOrDefault(emptyList())
             }
             // Mix music search and discovery, favoring tracks with playable streams.
             (videos.await() + itunes.await() + audius.await() + jamendo.await())
                 .distinctBy { it.id }
         }
+    suspend fun searchAudius(query: String): List<Song> = withContext(Dispatchers.IO) {
+        readAudius("tracks/search?query=" + enc(query) + "&limit=25")
+    }
+
+    suspend fun searchJamendo(query: String, clientId: String): List<Song> = withContext(Dispatchers.IO) {
+        if (clientId.isBlank()) return@withContext emptyList()
+        val url = "https://api.jamendo.com/v3.0/tracks/?client_id=" +
+            enc(clientId) + "&format=json&limit=20&search=" + enc(query)
+        val arr = request(url).optJSONArray("results") ?: JSONArray()
+        (0 until arr.length()).mapNotNull { i ->
+            val j = arr.optJSONObject(i) ?: return@mapNotNull null
+            val audio = j.optString("audio")
+            if (!audio.startsWith("https://")) return@mapNotNull null
+            Song("jamendo:" + j.optString("id"), j.optString("name"),
+                j.optString("artist_name"), j.optString("image"), audio, "Jamendo")
+        }
+    }
+
     private fun readAudius(endpoint: String): List<Song> {
         val array = request("https://api.audius.co/v1/" + endpoint)
             .optJSONArray("data") ?: JSONArray()
         return (0 until array.length()).mapNotNull { i ->
             val track = array.optJSONObject(i) ?: return@mapNotNull null
+            if (track.has("is_streamable") && !track.optBoolean("is_streamable")) return@mapNotNull null
             val id = track.optString("id")
             val title = track.optString("title")
             if (id.isBlank() || title.isBlank()) return@mapNotNull null
