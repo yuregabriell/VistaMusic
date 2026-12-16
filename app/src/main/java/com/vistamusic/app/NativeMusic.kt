@@ -218,18 +218,21 @@ object NativeMusic {
             .distinctBy { it.id }.take(30)
     }
 
-    suspend fun resolve(id: String): String = withContext(Dispatchers.IO) {
+    suspend fun resolveDirect(id: String): String = withContext(Dispatchers.IO) {
         require(id.matches(Regex("[A-Za-z0-9_-]{11}"))) { "ID de música inválido" }
-        val direct = runCatching {
-            ensureInitialized()
-            val extractor = ServiceList.YouTube.getStreamExtractor(
-                "https://www.youtube.com/watch?v=$id")
-            extractor.fetchPage()
-            extractor.audioStreams
-                .filter { it.content.startsWith("https://") }
-                .maxByOrNull { it.averageBitrate }
-                ?.content
-        }.onFailure { android.util.Log.w("VistaMusicMedia", "Primary resolver failed: " + it.javaClass.simpleName) }.getOrNull()
-        direct ?: LibreTubeAudio.resolve(id)
+        ensureInitialized()
+        val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$id")
+        extractor.fetchPage()
+        extractor.audioStreams.filter { it.content.startsWith("https://") }
+            .maxByOrNull { it.averageBitrate }?.content ?: error("No audio stream")
+    }
+
+    suspend fun resolve(id: String): String = try {
+        resolveDirect(id)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("VistaMusicMedia", "Primary resolver failed: " + e.javaClass.simpleName)
+        LibreTubeAudio.resolve(id)
     }
 }
