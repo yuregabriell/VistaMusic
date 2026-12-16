@@ -335,8 +335,12 @@ private fun VistaMusicApp(
     }
     fun togglePlayback() {
         val active = player ?: return
-        if (active.mediaItemCount == 0) {
+        if (loadingAudio) {
+            active.playWhenReady = !active.playWhenReady
+        } else if (active.mediaItemCount == 0 || active.playerError != null ||
+            active.playbackState == Player.STATE_IDLE) {
             if (queue.isNotEmpty()) playSongs(queue, queueIndex)
+            else sendPlaybackCommand(PlaybackService.RETRY)
         } else if (active.isPlaying) active.pause() else active.play()
     }
     fun goBack() {
