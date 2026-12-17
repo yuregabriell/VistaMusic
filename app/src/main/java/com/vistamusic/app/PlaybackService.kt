@@ -31,6 +31,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,8 @@ class PlaybackService : MediaSessionService() {
         const val QUEUE_JSON = "queue_json"
         const val QUEUE_INDEX = "queue_index"
         const val SONG_JSON = "vistamusic_song_json"
+        const val AUDIO_FAILURE = "com.vistamusic.app.AUDIO_FAILURE"
+        const val RETRY = "com.vistamusic.app.RETRY"
     }
 
     private lateinit var playback: ExoPlayer
@@ -66,7 +70,7 @@ class PlaybackService : MediaSessionService() {
         CoroutineExceptionHandler { _, error ->
             android.util.Log.e("VistaMusicMedia", "Playback task failed", error)
             changing = false
-            if (::playback.isInitialized) playback.pause()
+            if (::playback.isInitialized) reportAudioFailure("Não foi possível iniciar o áudio. Tenta novamente.")
         })
     private val taste by lazy {
         LocalTaste(getSharedPreferences("vistamusic", MODE_PRIVATE))
@@ -76,6 +80,7 @@ class PlaybackService : MediaSessionService() {
     private var index = 0
     private var serial = 0
     private var changing = false
+    private var providerIndex = 0
     private var currentArtJob: Job? = null
     private var currentLoadJob: Job? = null
     private lateinit var notificationManager: NotificationManager
@@ -180,6 +185,21 @@ class PlaybackService : MediaSessionService() {
             )
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    android.util.Log.w("VistaMusicMedia", "Player error: " + error.errorCodeName)
+                    if (changing) return
+                    val ticket = serial
+                    val requested = queue.getOrNull(index)
+                    if (requested != null && providerIndex + 1 < providers(requested).size) {
+                        providerIndex++
+                        playbackScope.launch {
+                            delay(300)
+                            if (ticket == serial) loadCurrent(retry = true)
+                        }
+                    } else {
+                        reportAudioFailure("Falha na reprodução (" + error.errorCodeName + "). Tenta novamente.")
+                    }
+                }
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_ENDED && !changing) {
                         queue.getOrNull(index)?.let { taste.add(it, "complete") }
@@ -212,6 +232,7 @@ class PlaybackService : MediaSessionService() {
                             .add(SessionCommand(NEXT, Bundle.EMPTY))
                             .add(SessionCommand(PREVIOUS, Bundle.EMPTY))
                             .add(SessionCommand(TOGGLE_FAVORITE, Bundle.EMPTY))
+                            .add(SessionCommand(RETRY, Bundle.EMPTY))
                             .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession)
                         .setAvailableSessionCommands(commands)
@@ -269,6 +290,7 @@ class PlaybackService : MediaSessionService() {
                         NEXT -> playNext(fromCompletion = false)
                         PREVIOUS -> playPrevious()
                         TOGGLE_FAVORITE -> toggleFavorite()
+                        RETRY -> loadCurrent()
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
@@ -356,102 +378,82 @@ class PlaybackService : MediaSessionService() {
         }.getOrElse { fallbackArt(song) }
     }
 
-    /**
-     * Keep a MediaItem in ExoPlayer's timeline throughout asynchronous source
-     * lookup. Previously stop()+clearMediaItems() removed the media session's
-     * only item; Android consequently dismissed the SystemUI media card.
-     *
-     * The placeholder URI is deliberately never prepared or opened.
-     */
-    private fun loadCurrent() {
+    private fun reportAudioFailure(message: String) {
+        playback.pause()
+        session?.broadcastCustomCommand(SessionCommand(AUDIO_FAILURE, Bundle.EMPTY),
+            Bundle().apply { putString("message", message) })
+    }
+
+    private fun jamendoClientId(): String =
+        runCatching { favoritePrefs.getString("jamendo", "").orEmpty() }.getOrDefault("")
+
+    private fun providers(song: Song) = AudioSources.order(song, jamendoClientId().isNotBlank())
+
+    private fun loadCurrent(retry: Boolean = false) {
         val requested = queue.getOrNull(index) ?: return
+        if (!retry) providerIndex = 0
         serial += 1
         val ticket = serial
         currentArtJob?.cancel()
         currentLoadJob?.cancel()
         changing = true
-
-        val placeholder = MediaItem.Builder()
-            .setMediaId(requested.id)
-            .setUri(Uri.parse("https://127.0.0.1/vistamusic-waiting"))
-            .setMediaMetadata(metadata(requested, fallbackArt(requested)))
-            .build()
-        // One atomic timeline change. NEVER clear the playlist first.
-        playback.setMediaItem(placeholder)
-        refreshMediaButtons()
-        // Set playWhenReady immediately so SystemUI knows this media session
-        // represents an active user-requested playback during source discovery.
-        playback.play()
+        // Never feed ExoPlayer a fake localhost URL. Stop the old source
+        // before resolution so a previous READY timeline cannot load it.
+        playback.stop()
+        playback.clearMediaItems()
+        playback.playWhenReady = true
         changing = false
 
         currentLoadJob = playbackScope.launch {
-            val song = when {
-                requested.audio.startsWith("youtube:") ->
-                    runCatching { NativeMusic.musicVersion(requested) }.getOrDefault(requested)
-                requested.audio.startsWith("discover:") -> {
-                    val tracks = runCatching {
-                        NativeMusic.search(requested.audio.removePrefix("discover:"))
-                    }.getOrDefault(emptyList())
-                    val candidate = tracks.firstOrNull()
-                    if (candidate != null) candidate.copy(
-                        title = requested.title.ifBlank { candidate.title },
-                        artist = requested.artist.ifBlank { candidate.artist }
-                    ) else requested
-                }
-                else -> requested
-            }
-            if (ticket != serial) return@launch
-
-            val cover = async { artworkBytes(song) }
-            val source = runCatching {
-                when {
-                    song.audio.startsWith("youtube:") ->
-                        NativeMusic.resolve(song.audio.removePrefix("youtube:"))
-                    song.audio.startsWith("discover:") -> {
-                        val matches = NativeMusic.search(song.audio.removePrefix("discover:"))
-                        val id = matches.firstOrNull()?.audio?.removePrefix("youtube:")
-                            ?: error("Song not found")
-                        NativeMusic.resolve(id)
+            try {
+                val song = requested
+                val stages = providers(song)
+                var resolved: ResolvedAudio? = null
+                while (providerIndex < stages.size) {
+                    if (ticket != serial) return@launch
+                    val provider = stages[providerIndex]
+                    try {
+                        resolved = AudioSources.resolve(song, provider, jamendoClientId())
+                        break
+                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                        android.util.Log.w("VistaMusicMedia", "Provider timeout: " + provider)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("VistaMusicMedia", "Provider failed: " + provider + " / " + e.javaClass.simpleName)
                     }
-                    else -> song.audio
+                    if (ticket != serial) return@launch
+                    providerIndex++
                 }
-            }.getOrNull()
-
-            if (ticket != serial || source.isNullOrBlank()) {
-                cover.cancel()
+                if (ticket != serial) return@launch
+                val selected = resolved ?: error("No available audio provider")
+                val source = selected.url
+                android.util.Log.i("VistaMusicMedia", "Selected audio provider: " + selected.provider)
+                val ready = MediaItem.Builder().setMediaId(song.id).setUri(source)
+                    .setMediaMetadata(metadata(song, fallbackArt(song))).build()
+                val resume = playback.playWhenReady
+                changing = true
+                try {
+                    playback.setMediaItem(ready)
+                    refreshMediaButtons()
+                    playback.prepare()
+                    playback.playWhenReady = resume
+                } finally { changing = false }
+                taste.add(song, "play")
+                currentArtJob = playbackScope.launch {
+                    val art = runCatching { artworkBytes(song) }.getOrNull()
+                    if (ticket == serial && art != null && playback.mediaItemCount > 0) {
+                        val current = playback.currentMediaItem ?: return@launch
+                        playback.replaceMediaItem(0, current.buildUpon()
+                            .setMediaMetadata(metadata(song, art)).build())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 if (ticket == serial) {
-                    // Preserve the track details; don't pretend audio is playing.
-                    playback.pause()
-                    android.util.Log.w("VistaMusicMedia",
-                        "Could not resolve the audio stream for " + requested.title)
-                }
-                return@launch
-            }
-
-            val ready = MediaItem.Builder()
-                .setMediaId(song.id)
-                .setUri(source)
-                .setMediaMetadata(metadata(song, fallbackArt(song)))
-                .build()
-            // Preserve play/pause state selected in the notification while loading.
-            val resume = playback.playWhenReady
-            changing = true
-            if (playback.mediaItemCount == 0) playback.setMediaItem(ready)
-            else playback.replaceMediaItem(0, ready)
-            refreshMediaButtons()
-            playback.prepare()
-            playback.playWhenReady = resume
-            changing = false
-            taste.add(song, "play")
-            currentArtJob = launch {
-                val art = runCatching { cover.await() }.getOrNull()
-                if (ticket == serial && art != null) {
-                    if (playback.mediaItemCount == 0) return@launch
-                    val current = playback.currentMediaItem ?: return@launch
-                    playback.replaceMediaItem(
-                        0, current.buildUpon()
-                            .setMediaMetadata(metadata(song, art)).build()
-                    )
+                    android.util.Log.w("VistaMusicMedia", "Audio resolution failed: " + e.javaClass.simpleName)
+                    reportAudioFailure("Não foi possível obter uma fonte de áudio válida. Verifica a ligação e tenta novamente.")
                 }
             }
         }

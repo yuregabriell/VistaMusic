@@ -10,8 +10,8 @@ android {
         applicationId = "com.vistamusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.18.1"
+        versionCode = 20
+        versionName = "0.18.2"
     }
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
@@ -22,6 +22,7 @@ android {
     buildFeatures { compose = true }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -37,7 +38,7 @@ dependencies {
     implementation("com.google.guava:guava:33.4.0-android")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:0.26.5")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:0.27.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
